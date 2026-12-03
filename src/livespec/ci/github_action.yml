@@ -1,0 +1,63 @@
+# Reusable GitHub Action workflow for LiveSpec drift-check.
+#
+# Copy this file to your consumer repo's `.github/workflows/livespec-drift.yml`,
+# adjust the `LIVESPEC_PROJECT_ROOT` variable if `.livespec/` is not at the repo
+# root, and you're done. It runs on every PR against the default branch and
+# fails the check whenever any REQ is drifted, orphaned in spec, or orphaned
+# in code.
+
+name: LiveSpec drift-check
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch: {}
+
+env:
+  LIVESPEC_PROJECT_ROOT: .
+
+jobs:
+  drift-check:
+    name: Detect spec/code drift
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install LiveSpec
+        run: python -m pip install --upgrade pip livespec
+
+      - name: Run drift-check (deterministic)
+        id: drift
+        run: |
+          set -o pipefail
+          livespec drift-check \
+            --project-root "${LIVESPEC_PROJECT_ROOT}" \
+            --scope all \
+            --format markdown \
+            --write-report \
+            | tee drift-report.md
+
+      - name: Upload drift report artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: livespec-drift-report
+          path: drift-report.md
+
+      - name: Comment drift report on PR
+        if: ${{ always() && github.event_name == 'pull_request' }}
+        uses: marocchino/sticky-pull-request-comment@v2
+        with:
+          header: livespec-drift-check
+          path: drift-report.md
